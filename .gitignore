@@ -35,6 +35,13 @@ __pycache__/
 /compose.fuse.yaml
 /compose.fuse.yaml.*
 
+/compose.trusted-proxy.yaml
+/compose.trusted-proxy.yaml.*
+config/yiyi-proxy.inc
+config/yiyi-proxy.inc.*
+config/00-real-ip.conf
+config/00-real-ip.conf.*
+
 # 首次初始化凭据及原子写入临时文件。
 .setup-token
 .setup-token.*

@@ -120,6 +120,12 @@ services:
       YIYI_SETUP_TOKEN: ${YIYI_SETUP_TOKEN:-}
       YIYI_MFA_SECRET_KEY: ${YIYI_MFA_SECRET_KEY:-}
       YIYI_MFA_SECRET_KEY_PREVIOUS: ${YIYI_MFA_SECRET_KEY_PREVIOUS:-}
+      # ── 可信代理（还原真实客户端 IP）─────────────────────────────────
+      # 留空时默认信任回环与 Cloudflare 官方网段；设置 YIYI_TRUST_HOST_PROXY=true
+      # 或填写 YIYI_TRUSTED_PROXY_ADDRESSES 后，install.sh 会自动生成
+      # compose.trusted-proxy.yaml，补齐回环、Cloudflare、网桥网关与容器内置 Nginx。
+      YIYI_TRUSTED_PROXY_ADDRESSES: ${YIYI_TRUSTED_PROXY_ADDRESSES:-}
+      PLAY_AGENT_TRUSTED_PROXIES: ${YIYI_TRUSTED_PROXY_ADDRESSES:-}
       YIYI_TELEGRAM_BOT_TOKEN: ${YIYI_TELEGRAM_BOT_TOKEN:-}
       YIYI_TELEGRAM_BOT_USERNAME: ${YIYI_TELEGRAM_BOT_USERNAME:-}
       YIYI_TELEGRAM_MINIAPP_URL: ${YIYI_TELEGRAM_MINIAPP_URL:-}

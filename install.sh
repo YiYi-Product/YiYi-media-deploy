@@ -23,6 +23,7 @@ cd "$DEPLOY_DIR"
 COMPOSE_FILE="$DEPLOY_DIR/compose.yaml"
 LOCAL_DISK_COMPOSE_FILE="$DEPLOY_DIR/compose.local-disks.yaml"
 FUSE_COMPOSE_FILE="$DEPLOY_DIR/compose.fuse.yaml"
+TRUSTED_PROXY_COMPOSE_FILE="$DEPLOY_DIR/compose.trusted-proxy.yaml"
 EXPECTED_SERVICES="postgres redis yiyi-media"
 # 单机版固定承载的四个业务库（计划 §6）。
 YIYI_DATABASES=(yiyi_config yiyi_user yiyi_media yiyi_storage)
@@ -179,11 +180,45 @@ fi
 # 单机版不使用 profile。COMPOSE_PROFILES 写成空值，避免旧 .env 里残留的
 # single/control 等值让 docker compose 意外启用别的服务。
 #
-# COMPOSE_FILE 显式指向单机版主配置与生成的本地磁盘、FUSE 配置。
-# 与分布式 Storage 沿用同一参数；生成文件同时供安装与日常 Compose 命令使用。
+# COMPOSE_FILE 显式指向单机版主配置与生成的本地磁盘、FUSE、可信代理配置。
+# 生成文件同时供安装与日常 Compose 命令使用。
+detect_host_proxy_gateways() {
+  local gateways="" cid gw
+  for cid in YiYi-media YiYi-media-postgres; do
+    gw="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{if .Gateway}}{{.Gateway}} {{end}}{{end}}' "$cid" 2>/dev/null || true)"
+    if [[ -n "$gw" ]]; then
+      gateways="$gateways $gw"
+    fi
+  done
+  printf '%s' "$gateways" | xargs 2>/dev/null || true
+}
+
+configure_trusted_proxy() {
+  local allow_pending="${1:-}" gateways=""
+  local trust_host trust_host_norm extra
+  trust_host="$(env_value .env YIYI_TRUST_HOST_PROXY)"
+  trust_host_norm="$(printf '%s' "$trust_host" | tr -d "\"'" | tr '[:upper:]' '[:lower:]')"
+  extra="$(env_value .env YIYI_TRUSTED_PROXY_ADDRESSES)"
+  if [[ "$trust_host_norm" != "false" ]]; then
+    gateways="$(detect_host_proxy_gateways)"
+  fi
+  local -a args=(
+    --compose-file "$TRUSTED_PROXY_COMPOSE_FILE"
+    --config-dir "$DEPLOY_DIR/config"
+    --trust-host-proxy "$trust_host"
+    --extra-proxies "$extra"
+    --host-gateways "$gateways"
+  )
+  if [[ "$allow_pending" == "--allow-pending-gateway" ]]; then
+    args+=(--allow-pending-gateway)
+  fi
+  python3 "$DEPLOY_DIR/scripts/configure-trusted-proxy.py" "${args[@]}"
+}
+
 python3 "$DEPLOY_DIR/scripts/configure-local-disks.py" "$LOCAL_DISK_COMPOSE_FILE" "$(env_value .env YIYI_LOCAL_DISK_MOUNTS)"
 python3 "$DEPLOY_DIR/scripts/configure-fuse.py" "$FUSE_COMPOSE_FILE" "$(env_value .env YIYI_FUSE_ENABLED)" "$(env_value .env YIYI_FUSE_MOUNT_DIR)"
-set_env_value .env COMPOSE_FILE "compose.yaml:compose.local-disks.yaml:compose.fuse.yaml"
+configure_trusted_proxy --allow-pending-gateway
+set_env_value .env COMPOSE_FILE "compose.yaml:compose.local-disks.yaml:compose.fuse.yaml:compose.trusted-proxy.yaml"
 set_env_value .env YIYI_DEPLOYMENT_MODE "STANDALONE"
 set_env_value .env COMPOSE_PROFILES ""
 printf '%s\n' "STANDALONE" > .deployment-mode
@@ -551,7 +586,7 @@ configure_credential_master_key
 # ── Compose 调用 ────────────────────────────────────────────────────────────
 # 单机版没有 profile，因此不带 --profile。
 compose() {
-  docker compose --env-file "$DEPLOY_DIR/.env" -f "$COMPOSE_FILE" -f "$LOCAL_DISK_COMPOSE_FILE" -f "$FUSE_COMPOSE_FILE" "$@"
+  docker compose --env-file "$DEPLOY_DIR/.env" -f "$COMPOSE_FILE" -f "$LOCAL_DISK_COMPOSE_FILE" -f "$FUSE_COMPOSE_FILE" -f "$TRUSTED_PROXY_COMPOSE_FILE" "$@"
 }
 
 # ── 授权公钥（信任根）同步 ──────────────────────────────────────────────────
@@ -1123,6 +1158,12 @@ check_application_data_access
 compose up -d postgres redis --wait --wait-timeout 300
 wait_for_postgres
 ensure_databases
+
+# 基础设施已挂载到实际 Compose 网络：默认启用本机反代信任（YIYI_TRUST_HOST_PROXY 未显式设为 false），
+# 此时即可精确探测网桥网关 IP（包括全新安装与旧 .env 升级场景），在启动 yiyi-media 前落盘透传配置。
+if [[ "$(env_value .env YIYI_TRUST_HOST_PROXY | tr -d "\"'" | tr '[:upper:]' '[:lower:]')" != "false" ]]; then
+  configure_trusted_proxy
+fi
 
 
 # 迁移场景：沿用原有节点 ID，避免媒体源引用与线路授权失联。

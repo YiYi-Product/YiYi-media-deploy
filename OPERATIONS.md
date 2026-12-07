@@ -417,9 +417,7 @@ docker compose exec postgres psql -U "$YIYI_DB_USER" -d yiyi_config
   在「安全审计 → 概览 → 管理员 MFA 状态」里逐个「重置 MFA」让对方重新绑定即可恢复；
   轮换时先把旧值填进 `YIYI_MFA_SECRET_KEY_PREVIOUS`，跑完批量重加密（`POST /api/auth/admin/security/mfa/reencrypt`）
   再摘掉旧值。
-- `YIYI_TRUSTED_PROXY_ADDRESSES`：前面有 Caddy / Cloudflare 时填其出口地址（逗号分隔）。
-  不填时事件里记录的是**前置代理的地址**，「安全审计 → 概览 → 安全基线自检」里的
-  「真实客户端 IP」会一直是 WARN，攻击源排行也会把代理地址当成攻击来源。
+- `YIYI_TRUST_HOST_PROXY` / `YIYI_TRUSTED_PROXY_ADDRESSES`：单机版默认 `YIYI_TRUST_HOST_PROXY=true`（留空亦视为 `true`），执行 `sudo ./install.sh` 会自动探测当前 Docker 网桥网关 IP（单一 `/32`）、保留 `127.0.0.1,::1` 与 Cloudflare 官方网段，生成 `compose.trusted-proxy.yaml` 并同步透传给控制面、内置播放节点与内置 Nginx；如需关闭可显式设为 `false` 后重跑脚本。有额外跨机反代出口 IP 时写入 `YIYI_TRUSTED_PROXY_ADDRESSES`（逗号分隔，禁止 `0.0.0.0/0` 或 `::/0`）再跑 `sudo ./install.sh`。
 - `YIYI_SETUP_TOKEN` 只在首次初始化管理员时用（`/api/auth/setup/init` 的 `X-YiYi-Setup-Token` 头，
   常量时间比较）。初始化完成后可将 `.env` 中该项显式设为空（`YIYI_SETUP_TOKEN=`），再重建对应应用容器，让入口关闭；不要删除键，否则下次安装会重新生成。
 - 生产环境应为网页入口配置 HTTPS。
