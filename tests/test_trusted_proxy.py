@@ -69,6 +69,8 @@ class TrustedProxyTest(unittest.TestCase):
                 self.assertIn("set_real_ip_from   127.0.0.1;", proxy_text)
                 self.assertIn("set_real_ip_from   172.30.0.1;", proxy_text)
                 self.assertIn("set_real_ip_from   173.245.48.0/20;", proxy_text)
+                self.assertIn("proxy_set_header   Host              $http_host;", proxy_text)
+                self.assertNotIn("proxy_set_header   Host              $host;", proxy_text)
                 self.assertIn("proxy_set_header   X-Forwarded-For   $remote_addr;", proxy_text)
                 self.assertIn("proxy_set_header   X-Forwarded-Proto $yiyi_forwarded_proto;", proxy_text)
 
