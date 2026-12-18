@@ -24,6 +24,7 @@ COMPOSE_FILE="$DEPLOY_DIR/compose.yaml"
 LOCAL_DISK_COMPOSE_FILE="$DEPLOY_DIR/compose.local-disks.yaml"
 FUSE_COMPOSE_FILE="$DEPLOY_DIR/compose.fuse.yaml"
 TRUSTED_PROXY_COMPOSE_FILE="$DEPLOY_DIR/compose.trusted-proxy.yaml"
+HOST_ID_COMPOSE_FILE="$DEPLOY_DIR/compose.host-id.yaml"
 EXPECTED_SERVICES="postgres redis yiyi-media"
 # 单机版固定承载的四个业务库（计划 §6）。
 YIYI_DATABASES=(yiyi_config yiyi_user yiyi_media yiyi_storage)
@@ -216,43 +217,38 @@ configure_trusted_proxy() {
 }
 
 configure_host_machine_id() {
-  local current_path host_id_file
+  local current_path data_dir_raw data_dir_abs result_file resolved_path
   current_path="$(env_value .env YIYI_HOST_MACHINE_ID_FILE)"
-  if [[ -n "$current_path" && -f "$current_path" && -s "$current_path" ]]; then
-    return 0
+  data_dir_raw="$(env_value .env YIYI_DATA_DIR)"
+  if [[ -z "$data_dir_raw" ]]; then
+    data_dir_raw="./data"
   fi
-  if [[ -f /etc/machine-id && -s /etc/machine-id ]]; then
-    set_env_value .env YIYI_HOST_MACHINE_ID_FILE "/etc/machine-id"
-    return 0
+  if [[ "$data_dir_raw" == /* ]]; then
+    data_dir_abs="$data_dir_raw"
+  else
+    data_dir_abs="$DEPLOY_DIR/$data_dir_raw"
   fi
-  if [[ -f /var/lib/dbus/machine-id && -s /var/lib/dbus/machine-id ]]; then
-    set_env_value .env YIYI_HOST_MACHINE_ID_FILE "/var/lib/dbus/machine-id"
-    return 0
+  result_file="$(mktemp "$DEPLOY_DIR/.host-id-result.XXXXXX")"
+  trap 'rm -f "${result_file:-}"' RETURN
+  python3 "$DEPLOY_DIR/scripts/configure-host-machine-id.py" \
+    --compose-file "$HOST_ID_COMPOSE_FILE" \
+    --data-dir "$data_dir_abs" \
+    --configured-file "$current_path" \
+    --result-file "$result_file"
+  resolved_path="$(tr -d '\r\n' < "$result_file")"
+  if [[ -n "$resolved_path" ]]; then
+    set_env_value .env YIYI_HOST_MACHINE_ID_FILE "$resolved_path"
+  elif [[ -n "$current_path" && "$current_path" != "none" && "$current_path" != "off" && "$current_path" != "false" ]]; then
+    # 存量按 product_uuid 绑定的部署若曾残留旧值，清回空值避免误导。
+    set_env_value .env YIYI_HOST_MACHINE_ID_FILE ""
   fi
-  # 部分极简 NAS 系统无 /etc/machine-id：在 ./data 之外的宿主机目录生成稳定机器标识，
-  # 防止 Docker 把缺失文件自动建为空目录，同时确保复制 ./data 到其他机器仍会触发指纹不匹配。
-  host_id_file="/var/lib/yiyi-host-machine-id"
-  if [[ ! -s "$host_id_file" ]]; then
-    mkdir -p "$(dirname "$host_id_file")"
-    python3 -c 'import hashlib, pathlib, uuid
-parts = []
-for p in sorted(pathlib.Path("/sys/class/net").iterdir()) if pathlib.Path("/sys/class/net").is_dir() else []:
-    if (p / "device").exists() and (p / "address").is_file():
-        mac = (p / "address").read_text().strip().lower()
-        if mac and mac != "00:00:00:00:00:00":
-            parts.append(mac)
-seed = ",".join(parts) if parts else uuid.uuid4().hex
-print(hashlib.sha256(("yiyi-host-id|" + seed).encode()).hexdigest()[:32])' > "$host_id_file"
-    chmod 0444 "$host_id_file"
-  fi
-  set_env_value .env YIYI_HOST_MACHINE_ID_FILE "$host_id_file"
 }
 
 configure_host_machine_id
 python3 "$DEPLOY_DIR/scripts/configure-local-disks.py" "$LOCAL_DISK_COMPOSE_FILE" "$(env_value .env YIYI_LOCAL_DISK_MOUNTS)"
 python3 "$DEPLOY_DIR/scripts/configure-fuse.py" "$FUSE_COMPOSE_FILE" "$(env_value .env YIYI_FUSE_ENABLED)" "$(env_value .env YIYI_FUSE_MOUNT_DIR)"
 configure_trusted_proxy --allow-pending-gateway
-set_env_value .env COMPOSE_FILE "compose.yaml:compose.local-disks.yaml:compose.fuse.yaml:compose.trusted-proxy.yaml"
+set_env_value .env COMPOSE_FILE "compose.yaml:compose.local-disks.yaml:compose.fuse.yaml:compose.trusted-proxy.yaml:compose.host-id.yaml"
 set_env_value .env YIYI_DEPLOYMENT_MODE "STANDALONE"
 set_env_value .env COMPOSE_PROFILES ""
 printf '%s\n' "STANDALONE" > .deployment-mode
@@ -620,7 +616,7 @@ configure_credential_master_key
 # ── Compose 调用 ────────────────────────────────────────────────────────────
 # 单机版没有 profile，因此不带 --profile。
 compose() {
-  docker compose --env-file "$DEPLOY_DIR/.env" -f "$COMPOSE_FILE" -f "$LOCAL_DISK_COMPOSE_FILE" -f "$FUSE_COMPOSE_FILE" -f "$TRUSTED_PROXY_COMPOSE_FILE" "$@"
+  docker compose --env-file "$DEPLOY_DIR/.env" -f "$COMPOSE_FILE" -f "$LOCAL_DISK_COMPOSE_FILE" -f "$FUSE_COMPOSE_FILE" -f "$TRUSTED_PROXY_COMPOSE_FILE" -f "$HOST_ID_COMPOSE_FILE" "$@"
 }
 
 # ── 授权公钥（信任根）同步 ──────────────────────────────────────────────────
@@ -1019,7 +1015,7 @@ check_application_data_access() {
   echo "检查容器实际运行用户的数据目录读写权限："
   local local_mounts
   local_mounts="$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["services"]["yiyi-media"]["volumes"]))' "$LOCAL_DISK_COMPOSE_FILE")"
-  compose run --rm --no-deps --entrypoint python3 yiyi-media -c '
+  compose run --rm -T --no-deps --entrypoint python3 yiyi-media -c '
 import os, sys, tempfile
 print("  运行用户：UID=" + str(os.geteuid()) + "，GID=" + str(os.getegid()))
 roots = ["/var/lib/yiyi-license", "/var/run/yiyi-license", "/data/config/uploads",

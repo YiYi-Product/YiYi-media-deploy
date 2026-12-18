@@ -142,9 +142,9 @@ services:
         target: /var/run/yiyi-license
       # 授权公钥（信任根）。由 install.sh 从授权服务器同步并做一致性校验后写入。
       - ./config/license-public.runtime.jwk:/etc/yiyi/license-public.jwk:ro
-      # 宿主机稳定机器标识（只读）：单机版使用桥接网络，容器内默认看不到宿主机物理网卡与
-      # /etc/machine-id；只读挂载宿主机标识以支撑原生库 host_fingerprint fail-closed 校验（RT3-05）。
-      - ${YIYI_HOST_MACHINE_ID_FILE:-/etc/machine-id}:/etc/machine-id:ro
+      # 宿主机机器标识（/etc/machine-id）由 install.sh 生成 compose.host-id.yaml 按需只读挂载：
+      # 新装及无 product_uuid 宿主机自动挂载以支撑 RT3-05 host_fingerprint fail-closed 校验；
+      # 已按 product_uuid 绑定指纹的存量单机版部署自动保留兼容模式，避免升级触发指纹变更冲突。
       # 上传文件
       - type: bind
         source: ${YIYI_DATA_DIR:-./data}/config/uploads

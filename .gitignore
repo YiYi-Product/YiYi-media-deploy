@@ -37,6 +37,9 @@ __pycache__/
 
 /compose.trusted-proxy.yaml
 /compose.trusted-proxy.yaml.*
+/compose.host-id.yaml
+/compose.host-id.yaml.*
+/.host-id-result.*
 config/yiyi-proxy.inc
 config/yiyi-proxy.inc.*
 config/00-real-ip.conf
