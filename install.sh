@@ -215,6 +215,40 @@ configure_trusted_proxy() {
   python3 "$DEPLOY_DIR/scripts/configure-trusted-proxy.py" "${args[@]}"
 }
 
+configure_host_machine_id() {
+  local current_path host_id_file
+  current_path="$(env_value .env YIYI_HOST_MACHINE_ID_FILE)"
+  if [[ -n "$current_path" && -f "$current_path" && -s "$current_path" ]]; then
+    return 0
+  fi
+  if [[ -f /etc/machine-id && -s /etc/machine-id ]]; then
+    set_env_value .env YIYI_HOST_MACHINE_ID_FILE "/etc/machine-id"
+    return 0
+  fi
+  if [[ -f /var/lib/dbus/machine-id && -s /var/lib/dbus/machine-id ]]; then
+    set_env_value .env YIYI_HOST_MACHINE_ID_FILE "/var/lib/dbus/machine-id"
+    return 0
+  fi
+  # 部分极简 NAS 系统无 /etc/machine-id：在 ./data 之外的宿主机目录生成稳定机器标识，
+  # 防止 Docker 把缺失文件自动建为空目录，同时确保复制 ./data 到其他机器仍会触发指纹不匹配。
+  host_id_file="/var/lib/yiyi-host-machine-id"
+  if [[ ! -s "$host_id_file" ]]; then
+    mkdir -p "$(dirname "$host_id_file")"
+    python3 -c 'import hashlib, pathlib, uuid
+parts = []
+for p in sorted(pathlib.Path("/sys/class/net").iterdir()) if pathlib.Path("/sys/class/net").is_dir() else []:
+    if (p / "device").exists() and (p / "address").is_file():
+        mac = (p / "address").read_text().strip().lower()
+        if mac and mac != "00:00:00:00:00:00":
+            parts.append(mac)
+seed = ",".join(parts) if parts else uuid.uuid4().hex
+print(hashlib.sha256(("yiyi-host-id|" + seed).encode()).hexdigest()[:32])' > "$host_id_file"
+    chmod 0444 "$host_id_file"
+  fi
+  set_env_value .env YIYI_HOST_MACHINE_ID_FILE "$host_id_file"
+}
+
+configure_host_machine_id
 python3 "$DEPLOY_DIR/scripts/configure-local-disks.py" "$LOCAL_DISK_COMPOSE_FILE" "$(env_value .env YIYI_LOCAL_DISK_MOUNTS)"
 python3 "$DEPLOY_DIR/scripts/configure-fuse.py" "$FUSE_COMPOSE_FILE" "$(env_value .env YIYI_FUSE_ENABLED)" "$(env_value .env YIYI_FUSE_MOUNT_DIR)"
 configure_trusted_proxy --allow-pending-gateway
